@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>손바닥만 한 행성</title>
+<meta name="claude:search" content="씨드 하나로 만들어지는 작은 행성 시뮬레이션. 3D 행성을 돌려 보면서 기후, 빙하, 숲, 초식동물과 포식자가 스스로 변해 가는 과정을 지켜보고, 씨앗을 뿌리거나 운석을 떨어뜨려 개입한다. 어두운 우주 배경에 실시간 차트, 연대기, 생성 음악이 함께 나온다. 행성 생태계 샌드박스, 갓 게임, 생성 예술.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+/* 설계: 화면 전체가 우주. 왼쪽은 연대기(명조), 가운데는 행성, 오른쪽은 계기판(고딕). 한 가지 어두운 테마로 고정. */
+:root{color-scheme:dark;--space:#05070d;--panel:rgba(10,14,23,.74);--ink:#e9edf3;--muted:#8f9aad;--line:rgba(255,255,255,.11);--sun:#f0c674;
+--veg:#0aac23;--herb:#d28e05;--pred:#e24d8b;--temp:#e76624;--sea:#338ced;
+--display:"Gowun Batang","Nanum Myeongjo","AppleMyungjo",serif;--body:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--space);color:var(--ink);font:14px/1.5 var(--body);overflow:hidden}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--sun);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.app{height:100%;display:grid;grid-template-columns:320px 1fr 340px;grid-template-rows:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:rgba(255,255,255,.03)}
+.seg button{background:none;border:0;border-right:1px solid var(--line);padding:7px 11px;cursor:pointer;color:var(--muted);white-space:nowrap}
+.seg button:last-child{border-right:0}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed="true"]{background:rgba(240,198,116,.16);color:var(--sun)}
+.label{font-size:11px;letter-spacing:.06em;color:var(--muted)}
+@media (max-width:900px){
+  body{overflow:auto}
+  .app{display:block;height:auto}
+}
+</style>
+</head>
+<body>
+<div class="app">
+
+<style>
+#view{grid-column:1/-1;grid-row:1;position:relative;min-height:0}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#gl.tool{cursor:crosshair}
+.toolbar{position:absolute;left:320px;right:340px;bottom:18px;display:flex;flex-wrap:wrap;gap:10px;justify-content:center;padding:0 16px;pointer-events:none}
+.toolbar>*{pointer-events:auto;background:var(--panel);backdrop-filter:blur(8px)}
+#nogl{position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:24px;color:var(--muted)}
+@media (max-width:900px){
+  #view{height:68vh;min-height:380px}
+  .toolbar{left:0;right:0;bottom:10px;gap:6px;padding:0 10px}
+  .seg button{padding:7px 8px;font-size:13px}
+}
+</style>
+<section id="view" aria-label="행성">
+  <canvas id="gl" aria-label="행성 모습. 끌어서 돌리고, 휠이나 두 손가락으로 확대합니다."></canvas>
+  <div id="nogl">이 브라우저에서는 WebGL을 쓸 수 없어 행성을 그리지 못했습니다. 연대기와 차트는 그대로 움직입니다.</div>
+  <div class="toolbar">
+    <div class="seg" id="tools" role="group" aria-label="손에 든 도구">
+      <button data-tool="look" aria-pressed="true">관찰</button>
+      <button data-tool="seed" aria-pressed="false">씨앗</button>
+      <button data-tool="herb" aria-pressed="false">초식동물</button>
+      <button data-tool="pred" aria-pressed="false">포식자</button>
+      <button data-tool="rock" aria-pressed="false">운석</button>
+    </div>
+    <div class="seg" id="speeds" role="group" aria-label="시간 속도">
+      <button data-speed="0" aria-pressed="false">정지</button>
+      <button data-speed="1" aria-pressed="false">1×</button>
+      <button data-speed="4" aria-pressed="true">4×</button>
+      <button data-speed="16" aria-pressed="false">16×</button>
+    </div>
+  </div>
+</section>
+
+<style>
+#left{grid-column:1;grid-row:1;position:relative;z-index:2;display:flex;flex-direction:column;gap:14px;padding:22px 16px 18px 22px;min-height:0;pointer-events:none}
+#left>*{pointer-events:auto}
+h1{font:700 30px/1.15 var(--display);margin:0;text-wrap:balance}
+.year{font:400 17px var(--display);color:var(--sun);font-variant-numeric:tabular-nums}
+.seedrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.seedrow input{width:118px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:7px;padding:5px 8px}
+.btn{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer}
+.btn:hover{border-color:var(--sun)}
+#log{flex:1;min-height:0;overflow:auto;list-style:none;margin:0;padding:0 6px 0 0;display:flex;flex-direction:column;gap:11px;font:400 15px/1.6 var(--display);scrollbar-width:thin}
+#log li{display:grid;grid-template-columns:58px 1fr;gap:8px;text-shadow:0 1px 6px #000,0 0 2px #000}
+#log time{color:var(--muted);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+#log li[data-k="hand"] span{color:var(--sun)}
+#log li[data-k="ruin"] span{color:#f2a9a0}
+@media (max-width:900px){#left{padding:18px 16px}#log{max-height:300px}}
+</style>
+<aside id="left">
+  <header>
+    <div class="label">행성</div>
+    <h1 id="pname">…</h1>
+    <div class="year"><span id="year">0</span>년</div>
+  </header>
+  <div class="seedrow">
+    <label class="label" for="seed">씨드</label>
+    <input id="seed" autocomplete="off" spellcheck="false" maxlength="24">
+    <button class="btn" id="go">불러오기</button>
+    <button class="btn" id="copy">복사</button>
+    <button class="btn" id="rand">새 행성</button>
+    <button class="btn" id="sound" aria-pressed="false">소리 켜기</button>
+  </div>
+  <div class="label">연대기</div>
+  <ol id="log" aria-live="polite"></ol>
+</aside>
+
+<style>
+#right{grid-column:3;grid-row:1;position:relative;z-index:2;overflow:auto;padding:18px 18px 18px 14px;display:flex;flex-direction:column;gap:12px;background:linear-gradient(90deg,transparent,rgba(5,7,13,.72) 26%);scrollbar-width:thin}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px 12px;backdrop-filter:blur(8px)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.tiles b{display:block;font:600 19px var(--body);font-variant-numeric:tabular-nums}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+input[type=range]{flex:1;min-width:120px;accent-color:var(--sun)}
+.ramp{height:8px;border-radius:4px;flex:1;min-width:120px}
+.chart h3{margin:0 0 4px;font:500 13px var(--body);display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}
+.chart h3 em{font-style:normal;color:var(--muted);font-variant-numeric:tabular-nums}
+.sw{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.chart canvas{width:100%;height:78px;display:block}
+.chart{position:relative}
+#tip{position:fixed;z-index:9;pointer-events:none;background:#0b101a;border:1px solid var(--line);border-radius:7px;padding:5px 8px;font-size:12px;font-variant-numeric:tabular-nums;display:none;white-space:nowrap}
+#probe{min-height:63px;font-variant-numeric:tabular-nums}
+details summary{cursor:pointer;color:var(--muted)}
+table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums;margin-top:6px}
+th,td{text-align:right;padding:2px 4px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:500}
+@media (max-width:900px){#right{background:none;padding:6px 16px 28px;overflow:visible}}
+</style>
+<aside id="right">
+  <div class="card">
+    <div class="row"><span class="label">지도</span>
+      <div class="seg" id="modes" role="group" aria-label="지도 종류">
+        <button data-mode="0" aria-pressed="true">자연</button>
+        <button data-mode="1" aria-pressed="false">기온</button>
+        <button data-mode="2" aria-pressed="false">초식</button>
+        <button data-mode="3" aria-pressed="false">포식</button>
+      </div>
+    </div>
+    <div class="row" id="legend" style="margin-top:8px;display:none"><span id="lgA" class="label"></span><div class="ramp" id="ramp"></div><span id="lgB" class="label"></span></div>
+    <div class="row" style="margin-top:10px"><label class="label" for="sun">태양</label>
+      <input type="range" id="sun" min="-15" max="15" step="1" value="0"><span id="sunv" style="width:52px;text-align:right;font-variant-numeric:tabular-nums">±0°C</span></div>
+  </div>
+  <div class="card tiles">
+    <div><span class="label">평균 기온</span><b id="sT">–</b></div>
+    <div><span class="label">해수면</span><b id="sS">–</b></div>
+    <div><span class="label">얼음 면적</span><b id="sI">–</b></div>
+    <div><span class="label">육지</span><b id="sL">–</b></div>
+  </div>
+  <div class="card chart"><h3>식생 <em id="hV"></em></h3><canvas id="cV"></canvas></div>
+  <div class="card chart"><h3>동물 밀도 <span><i class="sw" style="background:var(--herb)"></i>초식 <em id="hH"></em></span><span><i class="sw" style="background:var(--pred)"></i>포식 <em id="hP"></em></span></h3><canvas id="cA"></canvas></div>
+  <div class="card chart"><h3>평균 기온 <em id="hT"></em></h3><canvas id="cT"></canvas></div>
+  <div class="card chart"><h3>해수면 <em id="hS"></em></h3><canvas id="cS"></canvas>
+    <details id="tbl"><summary>표로 보기</summary><table><thead><tr><th>연도</th><th>식생 %</th><th>초식</th><th>포식</th><th>°C</th><th>해수면 m</th></tr></thead><tbody id="tb"></tbody></table></details>
+  </div>
+  <div class="card"><div class="label">이 지점</div><div id="probe">행성 위에 포인터를 올리면 그곳의 기온, 고도, 생물이 나옵니다.</div></div>
+</aside>
+</div>
+<div id="tip"></div>
+
+<script>
+//<SIM>
+const W=256,H=128,N=W*H,METER=2000;
+function xmur3(s){let h=1779033703^s.length;for(let i=0;i<s.length;i++){h=Math.imul(h^s.charCodeAt(i),3432918353);h=h<<13|h>>>19}return()=>{h=Math.imul(h^(h>>>16),2246822507);h=Math.imul(h^(h>>>13),3266489909);return(h^=h>>>16)>>>0}}
+function mulberry32(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function makeNoise(rng){
+  const p=new Uint8Array(512),perm=[];for(let i=0;i<256;i++)perm.push(i);
+  for(let i=255;i>0;i--){const j=Math.floor(rng()*(i+1)),t=perm[i];perm[i]=perm[j];perm[j]=t}
+  for(let i=0;i<512;i++)p[i]=perm[i&255];
+  const fade=t=>t*t*t*(t*(t*6-15)+10),lerp=(a,b,t)=>a+(b-a)*t;
+  const grad=(h,x,y,z)=>{h&=15;const u=h<8?x:y,v=h<4?y:(h===12||h===14?x:z);return((h&1)?-u:u)+((h&2)?-v:v)};
+  const n=(x,y,z)=>{const X=Math.floor(x)&255,Y=Math.floor(y)&255,Z=Math.floor(z)&255;x-=Math.floor(x);y-=Math.floor(y);z-=Math.floor(z);
+    const u=fade(x),v=fade(y),w=fade(z),A=p[X]+Y,AA=p[A]+Z,AB=p[A+1]+Z,B=p[X+1]+Y,BA=p[B]+Z,BB=p[B+1]+Z;
+    return lerp(lerp(lerp(grad(p[AA],x,y,z),grad(p[BA],x-1,y,z),u),lerp(grad(p[AB],x,y-1,z),grad(p[BB],x-1,y-1,z),u),v),
+                lerp(lerp(grad(p[AA+1],x,y,z-1),grad(p[BA+1],x-1,y,z-1),u),lerp(grad(p[AB+1],x,y-1,z-1),grad(p[BB+1],x-1,y-1,z-1),u),v),w)};
+  n.fbm=(x,y,z,o)=>{let a=.5,s=0;for(let i=0;i<o;i++){s+=a*n(x,y,z);x=x*2+3.1;y=y*2+1.7;z=z*2+5.3;a*=.5}return s};
+  return n;
+}
+const SYL=['아','라','미','루','하','누','소','리','온','타','가','새','모','다','여','울','솔','나','바','이','노','세','마','비','도','란','슬','결','담','해','별','오'];
+function makeName(rng){let s='';const n=2+(rng()<.4?1:0);for(let i=0;i<n;i++)s+=SYL[Math.floor(rng()*SYL.length)];return s}
+
+function createWorld(seedStr){
+  const rng=mulberry32(xmur3(seedStr)()),noise=makeNoise(rng);
+  const w={seed:seedStr,name:makeName(rng),year:0,solar:0,dust:0,events:[]};
+  const elev=new Float32Array(N),moist=new Float32Array(N),veg=new Float32Array(N),ice=new Float32Array(N),hb=new Float32Array(N),pr=new Float32Array(N),
+    sc=new Float32Array(N),temp=new Float32Array(N),pv=new Float32Array(N),ph=new Float32Array(N),pp=new Float32Array(N),land=new Uint8Array(N),
+    region=new Int16Array(N).fill(-1),px=new Float32Array(N),py=new Float32Array(N),pz=new Float32Array(N),s2=new Float32Array(H),wt=new Float32Array(H);
+  Object.assign(w,{elev,veg,ice,hb,pr,sc,temp,region});
+  // 지형
+  const ox=rng()*50,oy=rng()*50,oz=rng()*50;
+  for(let j=0;j<H;j++){const lat=(.5-(j+.5)/H)*Math.PI;s2[j]=Math.sin(lat)**2;wt[j]=Math.cos(lat);
+    for(let i=0;i<W;i++){const k=j*W+i,lon=(i+.5)/W*2*Math.PI-Math.PI,x=Math.cos(lat)*Math.cos(lon),y=Math.sin(lat),z=Math.cos(lat)*Math.sin(lon);
+      px[k]=x;py[k]=y;pz[k]=z;
+      const wx=x+.35*noise(x*1.3+ox,y*1.3,z*1.3),wy=y+.35*noise(x*1.3,y*1.3+oy,z*1.3),wz=z+.35*noise(x*1.3,y*1.3,z*1.3+oz);
+      const c=noise.fbm(wx*1.5+ox,wy*1.5+oy,wz*1.5+oz,6),r=1-Math.abs(noise(wx*4+oz,wy*4+ox,wz*4+oy));
+      elev[k]=c+.22*r*Math.max(0,c+.12);
+      const band=Math.exp(-((((Math.abs(lat)*57.3)-26)/11)**2));
+      moist[k]=Math.min(1,Math.max(0,(.55+.9*noise(x*2.2+oy,y*2.2+oz,z*2.2+ox))*(1-.55*band)+.25*Math.exp(-(((lat*57.3)/12)**2))));
+    }}
+  {const idx=Array.from({length:N},(_,k)=>k).sort((a,b)=>elev[a]-elev[b]);let tot=0,acc=0,q=0,mx=-9;for(let j=0;j<H;j++)tot+=wt[j]*W;
+    for(const k of idx){acc+=wt[k/W|0];if(acc>=tot*.64){q=elev[k];break}}
+    for(let k=0;k<N;k++)mx=Math.max(mx,elev[k]);const s=.7/(mx-q);for(let k=0;k<N;k++)elev[k]=Math.max(-1,Math.min(1,(elev[k]-q)*s))}
+  // 대륙 이름
+  const names=[];
+  {const areas=[];let id=0;const st=[];
+    for(let k0=0;k0<N;k0++){if(elev[k0]<=0||region[k0]>=0)continue;let a=0;st.push(k0);region[k0]=id;
+      while(st.length){const k=st.pop(),j=k/W|0,i=k%W;a+=wt[j];
+        const nb=[j*W+(i+1)%W,j*W+(i+W-1)%W,j>0?k-W:-1,j<H-1?k+W:-1];
+        for(const n of nb)if(n>=0&&elev[n]>0&&region[n]<0){region[n]=id;st.push(n)}}
+      areas.push([id++,a])}
+    let tot=0;for(let j=0;j<H;j++)tot+=wt[j]*W;areas.sort((a,b)=>b[1]-a[1]);const used=new Set();
+    areas.forEach(([rid,a],r)=>{let nm=null;if(r<14){do{nm=makeName(rng)}while(used.has(nm));used.add(nm);nm+=a/tot>.02?' 대륙':' 섬'}names[rid]=nm})}
+  w.regionNames=names;
+  const place=k=>region[k]>=0?(names[region[k]]||'이름 없는 섬'):(elev[k]>w.sea?'새로 드러난 땅':'먼바다');
+  w.place=place;
+  const log=(kind,text)=>w.events.push({year:w.year,kind,text});
+  const st=w.stats={},f={};let sea0=0,landIce0=0,iceFrac0=0,totW=0;for(let j=0;j<H;j++)totW+=wt[j]*W;
+  w.sea=0;w.sea0=0;
+  function climate(first){
+    const Tg=w.solar-10*(first?0:(st.iceFrac-iceFrac0))-12*w.dust,sea=w.sea;
+    for(let j=0;j<H;j++)for(let i=0;i<W;i++){const k=j*W+i,h=elev[k]-sea,ld=h>0;land[k]=ld?1:0;
+      const T=Tg+31-48*s2[j]-(ld?18*h:0);temp[k]=T;const thr=ld?-8:-11,tg=T<thr?1:T>thr+6?0:(thr+6-T)/6;
+      ice[k]=first?tg:ice[k]+(tg-ice[k])*.06}
+  }
+  function measure(){let v=0,hs=0,ps=0,T=0,ic=0,li=0,la=0,vn=0,vs=0;const rs=w.regVeg||(w.regVeg=new Float32Array(names.length)),ra=w.regArea||(w.regArea=new Float32Array(names.length));rs.fill(0);ra.fill(0);
+    for(let j=0;j<H;j++){const a=wt[j];for(let i=0;i<W;i++){const k=j*W+i;T+=temp[k]*a;ic+=ice[k]*a;
+      if(land[k]){la+=a;li+=ice[k]*a;v+=veg[k]*a;hs+=hb[k]*a;ps+=pr[k]*a;if(j<H/2)vn+=veg[k]*a;else vs+=veg[k]*a;const r=region[k];if(r>=0){rs[r]+=veg[k]*a;ra[r]+=a}}}}
+    st.veg=la?v/la:0;st.herb=la?hs/la*100:0;st.pred=la?ps/la*100:0;st.temp=T/totW;st.iceFrac=ic/totW;st.landIce=li/totW;st.land=la/totW;st.seaM=(w.sea-sea0)*METER;st.vn=vn/Math.max(la,1e-6);st.vs=vs/Math.max(la,1e-6)}
+  function brush(k0,R,fn){const cx=px[k0],cy=py[k0],cz=pz[k0],j0=k0/W|0,dj=Math.ceil(R/Math.PI*H)+1;
+    for(let j=Math.max(0,j0-dj);j<=Math.min(H-1,j0+dj);j++)for(let i=0;i<W;i++){const k=j*W+i,d=px[k]*cx+py[k]*cy+pz[k]*cz;if(d<Math.cos(R))continue;fn(k,Math.acos(Math.min(1,d))/R)}}
+  w.brush=brush;
+  climate(true);measure();landIce0=st.landIce;iceFrac0=st.iceFrac;
+  // 첫 생명
+  {let best=-1,bs=-1;for(let t=0;t<4000;t++){const k=Math.floor(rng()*N);if(!land[k])continue;const s=Math.exp(-(((temp[k]-22)/14)**2))*(.2+.8*moist[k])*(1-ice[k]);if(s>bs){bs=s;best=k}}
+    if(best>=0){brush(best,.07,k=>{if(land[k])veg[k]=.4});f.hemi=best<N/2?1:-1;f.home=region[best];
+      log('life',`관측을 시작한다. 바다와 바위뿐인 세계, ${place(best)} 한쪽에 첫 이끼가 붙어 있다.`)}
+    else log('life','관측을 시작한다. 바다와 바위뿐이고, 살 만한 땅은 아직 없다.')}
+  f.seen=new Set([f.home]);f.hCool=-99;f.pCool=-99;f.lastSea=0;f.vegPeak=0;f.hPeak=0;f.lastFam=-99;f.handAt={};
+  measure();
+
+  w.step=function(){
+    w.year++;w.dust*=.93;if(f.dusty&&w.dust<.05){f.dusty=0;log('sky','먼지가 가라앉고 하늘이 다시 맑아졌다.')}
+    const target=sea0+.6*(landIce0-st.landIce);w.sea+=(target-w.sea)*.05;
+    climate(false);pv.set(veg);ph.set(hb);pp.set(pr);const light=1-.75*w.dust;
+    for(let j=0;j<H;j++)for(let i=0;i<W;i++){const k=j*W+i;
+      if(!land[k]){veg[k]=0;hb[k]=0;pr[k]=0;sc[k]*=.97;continue}
+      const e=j*W+(i+1)%W,wk=j*W+(i+W-1)%W,n=j>0?k-W:k,s=j<H-1?k+W:k,T=temp[k];
+      const nl=land[e]+land[wk]+land[n]+land[s]||1;
+      let v=pv[k],hh=ph[k],p=pp[k];
+      const K=Math.min(1,1.25*Math.exp(-(((T-22)/16)**2))*(.3+.7*moist[k]))*(1-ice[k])*(1-.8*sc[k]);
+      if(K<.03)v*=.85;else if(v>K)v+=(K-v)*.15;else v+=light*.2*(v+.5*(pv[e]+pv[wk]+pv[n]+pv[s])*.25)*(1-v/K);
+      const fv=v/(v+.25);
+      if(hh>0||ph[e]+ph[wk]+ph[n]+ph[s]>0){const harsh=(T<-12||T>42?.25:0)+ice[k]*.2,fh=hh/(hh+.25);
+        v-=.08*hh*fv;
+        hh+=hh*(.45*fv-.10-harsh-.5*hh)-.5*p*fh+.15*((ph[e]+ph[wk]+ph[n]+ph[s])/nl-hh);
+        p+=p*(.30*fh-.08-harsh)+.2*((pp[e]+pp[wk]+pp[n]+pp[s])/nl-p);
+        hb[k]=hh<1e-3?0:hh>2?2:hh;pr[k]=p<1e-3?0:p>2?2:p}
+      veg[k]=v<0?0:v>1?1:v;sc[k]*=.985}
+    // 바다를 건너는 씨앗과 동물
+    for(let t=0;t<10;t++){const k=Math.floor(rng()*N);if(veg[k]>.3){const j=(k/W|0)+Math.round((rng()-.5)*60),i=(k%W+Math.round((rng()-.5)*96)+W)%W;if(j>=0&&j<H){const q=j*W+i;if(land[q]&&veg[q]<.02)veg[q]=.05}}}
+    {const k=Math.floor(rng()*N);if(hb[k]>.15){const j=(k/W|0)+Math.round((rng()-.5)*16),i=(k%W+Math.round((rng()-.5)*16)+W)%W;if(j>=0&&j<H){const q=j*W+i;if(land[q]&&veg[q]>.2&&hb[q]<.01)hb[q]=.05}}
+     const k2=Math.floor(rng()*N);if(pr[k2]>.1){const j=(k2/W|0)+Math.round((rng()-.5)*16),i=(k2%W+Math.round((rng()-.5)*16)+W)%W;if(j>=0&&j<H){const q=j*W+i;if(land[q]&&hb[q]>.1&&pr[q]<.01)pr[q]=.05}}}
+    measure();const y=w.year;
+    // 스스로 나타나는 동물
+    const pick=arr=>{let b=-1,bv=.05;for(let t=0;t<300;t++){const k=Math.floor(rng()*N);if(land[k]&&arr[k]>bv){bv=arr[k];b=k}}return b};
+    if(st.herb<1e-4){if(f.hAlive){f.hAlive=0;f.hCool=y;log('ruin','초식동물이 완전히 사라졌다. 숲은 다시 뜯기지 않고 자란다.')}
+      if(st.veg>.30&&y-f.hCool>50){const k=pick(veg);if(k>=0){brush(k,.05,q=>{if(land[q])hb[q]=.3});log('life',`${place(k)}의 풀밭에 처음으로 풀을 뜯는 것들이 나타났다.`)}}}
+    else f.hAlive=1;
+    if(st.pred<1e-4){if(f.pAlive){f.pAlive=0;f.pCool=y;log('ruin','마지막 포식자가 쓰러졌다. 초원이 조용하다.')}
+      if(st.herb>5&&y-f.pCool>50){const k=pick(hb);if(k>=0){brush(k,.05,q=>{if(land[q])pr[q]=.2});log('life',`${place(k)}에서 사냥이 시작됐다. 초식동물 무리가 처음으로 달아난다.`)}}}
+    else f.pAlive=1;
+    // 기록
+    if(!f.v5&&st.veg>.05){f.v5=1;log('life','초록이 땅의 스무 분의 일을 덮었다. 궤도에서도 얼룩이 보인다.')}
+    if(!f.v25&&st.veg>.25){f.v25=1;log('life','땅의 4분의 1이 숲과 초원이다. 바람에 꽃가루가 섞인다.')}
+    if(!f.v50&&st.veg>.5){f.v50=1;log('life','땅의 절반이 푸르다. 이제 녹색 행성이라 불러도 좋다.')}
+    if(!f.cross&&f.hemi&&(f.hemi>0?st.vs:st.vn)>.01){f.cross=1;log('life',`숲이 적도를 넘어 ${f.hemi>0?'남':'북'}반구에 뿌리를 내렸다.`)}
+    if(y%5===0)for(let r=0;r<names.length;r++)if(names[r]&&!f.seen.has(r)&&w.regArea[r]>30&&w.regVeg[r]/w.regArea[r]>.03){f.seen.add(r);log('life',`씨앗이 바다를 건너 ${names[r]}에 닿았다.`)}
+    if(st.veg>f.vegPeak)f.vegPeak=st.veg;
+    if(f.vegPeak>.1&&st.veg<.5*f.vegPeak){f.recover=f.vegPeak*.9;f.fellAt=y;f.vegPeak=st.veg;log('ruin','숲의 절반이 사라졌다.')}
+    if(f.recover&&st.veg>=f.recover){log('life',`무너진 지 ${y-f.fellAt}년, 숲이 예전 넓이를 되찾았다.`);f.recover=0}
+    f.hPeak=Math.max(f.hPeak*.995,st.herb);
+    if(f.hPeak>2&&st.herb<.35*f.hPeak&&y-f.lastFam>60){f.lastFam=y;log('ruin',`초식동물이 ${Math.round((1-st.herb/f.hPeak)*100)}% 줄었다. 풀이 모자랐는지 이빨 탓인지는 기록에 없다.`);f.hPeak=st.herb}
+    if(!f.iceAge&&st.iceFrac>.30){f.iceAge=1;log('sky','빙하가 중위도까지 내려왔다. 빙하기다.')}else if(f.iceAge&&st.iceFrac<.22){f.iceAge=0;log('sky','빙하가 물러난다. 긴 겨울이 끝났다.')}
+    if(!f.noIce&&st.iceFrac<.01){f.noIce=1;log('sky','극지의 마지막 얼음이 녹았다. 행성에 흰색이 없다.')}else if(f.noIce&&st.iceFrac>.04)f.noIce=0;
+    if(Math.abs(st.seaM-f.lastSea)>=25){const up=st.seaM>f.lastSea;f.lastSea=Math.round(st.seaM/25)*25;const a=Math.abs(f.lastSea);
+      log('sky',f.lastSea===0?'바다가 처음 높이로 돌아왔다.':up?(f.lastSea>0?`바다가 처음보다 ${a}m 높아졌다. 해안의 숲이 잠긴다.`:`바다가 다시 차오른다. 아직 처음보다 ${a}m 낮다.`)
+        :(f.lastSea<0?`바다가 처음보다 ${a}m 낮아졌다. 잠겨 있던 땅이 드러난다.`:`바다가 물러난다. 아직 처음보다 ${a}m 높다.`))}
+  };
+  const hand=(key,text)=>{if(w.year-(f.handAt[key]??-99)>=5){f.handAt[key]=w.year;log('hand',text)}};
+  w.plant=k=>{if(!land[k])return false;brush(k,.06,q=>{if(land[q])veg[q]=Math.max(veg[q],.5)});hand('s',`누군가의 손이 ${place(k)}에 씨앗을 뿌렸다.`);return true};
+  w.release=(k,pred)=>{if(!land[k])return false;brush(k,.05,q=>{if(land[q]){if(pred)pr[q]=Math.max(pr[q],.3);else hb[q]=Math.max(hb[q],.4)}});
+    hand(pred?'p':'h',pred?`누군가의 손이 ${place(k)}에 포식자를 풀어놓았다.`:`누군가의 손이 ${place(k)}에 초식동물을 풀어놓았다.`);return true};
+  w.meteor=k=>{const where=place(k);brush(k,.34,(q,d)=>{const r=d*2;
+      if(r<1.4)elev[q]=Math.max(-1,elev[q]-.13*Math.max(0,1-r*r)+.04*Math.exp(-(((r-1)/.15)**2)));
+      const burn=Math.max(0,1-d);sc[q]=Math.max(sc[q],Math.min(1,burn*1.6));veg[q]*=1-Math.min(1,burn*1.8);hb[q]*=d*d;pr[q]*=d*d});
+    w.dust=Math.min(1,w.dust+.8);f.dusty=1;log('ruin',`${where}에 운석이 떨어졌다. 먼지가 하늘을 덮는다.`)};
+  w.setSolar=v=>{if(v===w.solar)return;const up=v>w.solar;w.solar=v;log('hand',`태양이 ${up?'밝아졌다':'어두워졌다'}. 기준보다 ${v>0?'+':''}${v}°C.`)};
+  w.cell=k=>({place:place(k),lat:Math.asin(py[k])*57.3,temp:temp[k],h:(elev[k]-w.sea)*METER,land:!!land[k],veg:veg[k],herb:hb[k],pred:pr[k],ice:ice[k]});
+  w.dir=k=>[px[k],py[k],pz[k]];
+  w.pack=(a,b)=>{for(let k=0,o=0;k<N;k++,o+=4){a[o]=(elev[k]*.5+.5)*255;a[o+1]=veg[k]*255;a[o+2]=ice[k]*255;a[o+3]=sc[k]*255;
+    b[o]=Math.max(0,Math.min(255,(temp[k]+40)/80*255));b[o+1]=Math.min(255,hb[k]*255);b[o+2]=Math.min(255,pr[k]*400);b[o+3]=255}};
+  return w;
+}
+//</SIM>
+
+// ───────── 화면 ─────────
+const $=id=>document.getElementById(id),canvas=$('gl'),view=$('view');
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let world,speed=4,tool='look',mode=0,yaw=.6,pitch=.25,zoom=1,impact=null,impactAt=-99,dirty=true;
+const hist={y:[],v:[],h:[],p:[],t:[],s:[]},HMAX=400;
+const buf1=new Uint8Array(N*4),buf2=new Uint8Array(N*4);
+
+const VS='attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
+const FS=`precision highp float;
+uniform vec2 uC;uniform float uR,uTime,uSea,uDust,uCloud,uImpT;uniform int uMode;uniform mat3 uInv;uniform vec3 uImp;uniform sampler2D uT1,uT2;
+float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
+ return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+  mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*vn(p);p=p*2.03+7.1;a*=.5;}return s;}
+vec2 equi(vec3 p){return vec2(atan(p.z,p.x)/6.2831853+.5,.5-asin(clamp(p.y,-1.,1.))/3.14159265);}
+void main(){
+ vec3 L=normalize(vec3(-.62,.38,.68));
+ vec2 q=(gl_FragCoord.xy-uC)/uR;float d=length(q);
+ vec2 g=floor(gl_FragCoord.xy/2.5);float h0=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);
+ vec3 col=vec3(.018,.024,.045)+vec3(.02,.03,.06)*vn(vec3(gl_FragCoord.xy/380.,3.))+vec3(.9,.92,1.)*step(.9982,h0)*(.45+.55*sin(uTime*(.6+h0*3.)+h0*90.));
+ vec3 atmo=mix(vec3(.32,.58,1.),vec3(.6,.45,.3),uDust);
+ if(d>1.)col+=atmo*exp(-(d-1.)*13.)*.6*(.25+.75*clamp(dot(normalize(q),L.xy)*.8+.55,0.,1.));
+ if(d<1.){
+  vec3 n=vec3(q,sqrt(1.-d*d)),p=uInv*n;vec2 uv=equi(p);vec4 a=texture2D(uT1,uv);
+  float det=fbm(p*14.)-.48,e=a.r*2.-1.+det*.05,h=e-uSea,veg=a.g,ice=a.b;
+  vec3 east=normalize(vec3(-p.z,0.,p.x)+1e-5),north=cross(east,p);
+  float eE=texture2D(uT1,uv+vec2(.008,0.)).r-texture2D(uT1,uv-vec2(.008,0.)).r,eN=texture2D(uT1,uv-vec2(0.,.016)).r-texture2D(uT1,uv+vec2(0.,.016)).r;
+  float dE=fbm((p+east*.012)*14.)-.48-det,dN=fbm((p+north*.012)*14.)-.48-det;
+  float lf=smoothstep(0.,.02,h);
+  vec3 nb=normalize(p-lf*((eE*2.6+dE*1.6)*east+(eN*2.6+dN*1.6)*north))*uInv;
+  float diff=max(dot(mix(n,nb,lf),L),0.),nl=dot(n,L);
+  vec3 oc=mix(vec3(.10,.42,.60),vec3(.02,.09,.25),smoothstep(0.,.3,-h));
+  vec3 ld=mix(vec3(.72,.64,.47),vec3(.43,.38,.33),smoothstep(0.,.22,h));ld=mix(ld,vec3(.62,.6,.6),smoothstep(.34,.6,h));
+  ld=mix(ld,mix(vec3(.45,.58,.25),vec3(.06,.29,.13),smoothstep(.15,.8,veg)),smoothstep(.03,.32,veg+det*.12));
+  ld=mix(ld,vec3(.12,.08,.06),a.a*.88);
+  vec3 sf=mix(oc,ld,smoothstep(-.004,.004,h));float icy=smoothstep(.3,.7,ice+det*.35);sf=mix(sf,vec3(.9,.95,.98),icy);
+  vec3 c;
+  if(uMode==0){
+   c=sf*(.05+diff*1.08)+vec3(1.,.95,.85)*pow(max(dot(n,normalize(L+vec3(0,0,1))),0.),70.)*.55*(1.-lf)*(1.-icy);
+   float cv=fbm(p*3.2+vec3(uTime*.012,0.,uTime*.008))*.65+fbm(p*7.5-vec3(uTime*.02))*.35,th=mix(.66,.44,uCloud),cl=smoothstep(th,th+.16,cv)*.88;
+   c=mix(c,vec3(.96)*(.06+max(nl,0.)),cl);
+   float night=smoothstep(.06,-.16,nl);c+=vec3(.2,.9,.72)*step(.8,vn(p*95.))*veg*night*.55*(1.-cl);
+   c=mix(c,vec3(.36,.29,.22)*(.15+diff),uDust*.6);
+  }else{
+   vec4 b=texture2D(uT2,uv);vec3 dark=mix(vec3(.03,.05,.09),vec3(.11,.12,.15),lf);
+   if(uMode==1){float t=b.r;c=t<.5?mix(vec3(.2,.55,.93),vec3(.22),smoothstep(0.,.5,t)):mix(vec3(.22),vec3(.92,.3,.28),smoothstep(.5,1.,t));}
+   else if(uMode==2)c=mix(dark,vec3(.96,.72,.12),sqrt(b.g));
+   else c=mix(dark,vec3(.93,.33,.58),sqrt(b.b));
+   c*=(.72+.28*diff)*(1.-.5*(1.-smoothstep(0.,.012,abs(h))));
+  }
+  c+=atmo*pow(1.-n.z,3.)*(.2+.8*max(nl+.3,0.))*.6;
+  if(uImpT<3.){float ang=acos(clamp(dot(p,uImp),-1.,1.));c+=vec3(1.,.7,.35)*(exp(-pow((ang-uImpT*.45)/.03,2.))*(1.-uImpT/3.)*.9+exp(-ang*ang/.012)*exp(-uImpT*3.)*2.5);}
+  col=mix(col,c,smoothstep(1.,1.-2./uR,d));
+ }
+ gl_FragColor=vec4(pow(col,vec3(.9)),1.);
+}`;
+let gl=null,U={},tex1,tex2;
+function initGL(){
+  try{gl=canvas.getContext('webgl',{antialias:false,alpha:false})}catch(e){}
+  if(!gl){$('nogl').style.display='grid';return}
+  const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(o));return o};
+  const pg=gl.createProgram();gl.attachShader(pg,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pg,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pg);
+  if(!gl.getProgramParameter(pg,gl.LINK_STATUS)){console.error(gl.getProgramInfoLog(pg));gl=null;$('nogl').style.display='grid';return}
+  gl.useProgram(pg);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const a=gl.getAttribLocation(pg,'a');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+  for(const n of['uC','uR','uTime','uSea','uDust','uCloud','uImpT','uMode','uInv','uImp','uT1','uT2'])U[n]=gl.getUniformLocation(pg,n);
+  const mk=u=>{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+u);gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return t};
+  tex1=mk(0);tex2=mk(1);gl.uniform1i(U.uT1,0);gl.uniform1i(U.uT2,1);
+}
+function upload(){if(!gl)return;world.pack(buf1,buf2);
+  gl.activeTexture(gl.TEXTURE0);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,W,H,0,gl.RGBA,gl.UNSIGNED_BYTE,buf1);
+  gl.activeTexture(gl.TEXTURE1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,W,H,0,gl.RGBA,gl.UNSIGNED_BYTE,buf2)}
+const geo={cx:0,cy:0,r:1,dpr:1};
+function layout(){const dpr=Math.min(2,devicePixelRatio||1),w=view.clientWidth,h=view.clientHeight,wide=innerWidth>900;
+  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)}
+  const l=wide?320:0,r=wide?340:0,aw=w-l-r,top=wide?0:70,bot=wide?70:60,ah=h-top-bot;
+  geo.dpr=dpr;geo.cx=(l+aw/2)*dpr;geo.cy=(bot+ah/2)*dpr;geo.r=Math.max(40,Math.min(aw,ah)*.43*zoom)*dpr}
+function rot(){const c=Math.cos(yaw),s=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+  return[c,0,s, sp*s,cp,-sp*c, -cp*s,sp,cp*c]} // R = Rx(pitch)·Ry(yaw), 행 우선
+function render(t){if(!gl)return;layout();gl.viewport(0,0,canvas.width,canvas.height);const st=world.stats;
+  gl.uniform2f(U.uC,geo.cx,geo.cy);gl.uniform1f(U.uR,geo.r);gl.uniform1f(U.uTime,t);gl.uniform1f(U.uSea,world.sea);gl.uniform1f(U.uDust,world.dust);
+  gl.uniform1f(U.uCloud,Math.max(0,Math.min(1,.3+.4*st.veg+(st.temp-12)*.012)));gl.uniform1i(U.uMode,mode);gl.uniformMatrix3fv(U.uInv,false,rot());
+  gl.uniform1f(U.uImpT,impact?t-impactAt:9);gl.uniform3fv(U.uImp,impact||[0,1,0]);gl.drawArrays(gl.TRIANGLES,0,3)}
+function pickCell(ev){const b=canvas.getBoundingClientRect(),x=((ev.clientX-b.left)*geo.dpr-geo.cx)/geo.r,y=((b.height-(ev.clientY-b.top))*geo.dpr-geo.cy)/geo.r,d=x*x+y*y;
+  if(d>=1)return-1;const n=[x,y,Math.sqrt(1-d)],R=rot(),p=[0,1,2].map(i=>R[i]*n[0]+R[3+i]*n[1]+R[6+i]*n[2]);
+  const lat=Math.asin(Math.max(-1,Math.min(1,p[1]))),lon=Math.atan2(p[2],p[0]);
+  return Math.min(H-1,Math.floor((.5-lat/Math.PI)*H))*W+Math.min(W-1,Math.floor((lon/(2*Math.PI)+.5)*W))}
+
+// 조작
+const ptrs=new Map();let moved=0,pinch=0,lastTouch=0;
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);moved=0;pinch=0});
+canvas.addEventListener('pointermove',e=>{const p=ptrs.get(e.pointerId);
+  if(!p){if(e.pointerType==='mouse')probe(pickCell(e));return}
+  const dx=e.clientX-p[0],dy=e.clientY-p[1];ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+  if(ptrs.size===2){const[a,b]=[...ptrs.values()],dist=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)zoom=Math.max(.6,Math.min(3,zoom*dist/pinch));pinch=dist;moved=99;return}
+  moved+=Math.abs(dx)+Math.abs(dy);if(moved>6){yaw+=dx*.006/zoom;pitch=Math.max(-1.45,Math.min(1.45,pitch+dy*.006/zoom));lastTouch=performance.now()}});
+const up=e=>{if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);if(e.type==='pointerup'&&moved<=6)act(pickCell(e))};
+canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);
+canvas.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.6,Math.min(3,zoom*Math.exp(-e.deltaY*.0012)))},{passive:false});
+canvas.addEventListener('pointerleave',()=>{});
+function act(k){if(k<0)return;lastTouch=performance.now();
+  if(tool==='look'){probe(k);return}
+  let ok=true;
+  if(tool==='seed')ok=world.plant(k);else if(tool==='herb')ok=world.release(k,false);else if(tool==='pred')ok=world.release(k,true);
+  else{world.meteor(k);impact=world.dir(k);impactAt=performance.now()/1000;Music.boom()}
+  if(!ok)$('probe').textContent='그곳은 바다입니다. 땅을 골라 주세요.';
+  dirty=true;drain()}
+function probe(k){if(k<0)return;const c=world.cell(k),la=Math.abs(c.lat).toFixed(0);
+  $('probe').innerHTML=`<b>${c.place}</b> · ${c.lat>=0?'북위':'남위'} ${la}°<br>기온 ${c.temp.toFixed(1)}°C · ${c.land?'고도':'수심'} ${Math.abs(c.h).toFixed(0)}m${c.ice>.5?' · 얼음':''}<br>`+
+    (c.land?`식생 ${(c.veg*100).toFixed(0)}% · 초식 ${(c.herb*100).toFixed(0)} · 포식 ${(c.pred*100).toFixed(0)}`:'바다')}
+function seg(id,attr,fn){$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;for(const x of $(id).children)x.setAttribute('aria-pressed',x===b);fn(b.dataset[attr])})}
+seg('tools','tool',v=>{tool=v;canvas.classList.toggle('tool',v!=='look')});
+seg('speeds','speed',v=>{speed=+v});
+const RAMPS=[null,['−40°C','linear-gradient(90deg,#338ced,#383838,#eb4d47)','+40°C'],['없음','linear-gradient(90deg,#1c1f26,#f5b81f)','빽빽함'],['없음','linear-gradient(90deg,#1c1f26,#ed5494)','빽빽함']];
+seg('modes','mode',v=>{mode=+v;const r=RAMPS[mode];$('legend').style.display=r?'flex':'none';if(r){$('lgA').textContent=r[0];$('ramp').style.background=r[1];$('lgB').textContent=r[2]}});
+$('sun').addEventListener('input',e=>{const v=+e.target.value;$('sunv').textContent=(v>0?'+':v<0?'−':'±')+Math.abs(v)+'°C'});
+$('sun').addEventListener('change',e=>{world.setSolar(+e.target.value);drain()});
+
+// 연대기
+function drain(){const ol=$('log');for(const ev of world.events){const li=document.createElement('li');li.dataset.k=ev.kind;
+    const t=document.createElement('time');t.textContent=ev.year+'년';const s=document.createElement('span');s.textContent=ev.text;li.append(t,s);ol.prepend(li);
+    if(ev.kind!=='hand')Music.bell(ev.kind)}
+  world.events.length=0;while(ol.children.length>80)ol.lastChild.remove()}
+
+// 차트
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let hover=-1;
+const charts=[
+ {el:'cV',series:[['v','--veg','식생']],fmt:v=>v.toFixed(1)+'%',zero:true,fill:true},
+ {el:'cA',series:[['h','--herb','초식'],['p','--pred','포식']],fmt:v=>v.toFixed(1),zero:true},
+ {el:'cT',series:[['t','--temp','기온']],fmt:v=>v.toFixed(1)+'°C'},
+ {el:'cS',series:[['s','--sea','해수면']],fmt:v=>(v>0?'+':'')+v.toFixed(0)+'m',sym:true}];
+function nice(x){const e=Math.pow(10,Math.floor(Math.log10(x))),m=x/e;return(m<=1?1:m<=2?2:m<=5?5:10)*e}
+function drawChart(c){const cv=$(c.el),dpr=Math.min(2,devicePixelRatio||1),w=cv.clientWidth,h=cv.clientHeight;if(!w)return;
+  if(cv.width!==w*dpr){cv.width=w*dpr;cv.height=h*dpr}const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+  const n=hist.y.length,pl=4,pr=40,pt=6,pb=15,iw=w-pl-pr,ih=h-pt-pb;let lo=Infinity,hi=-Infinity;
+  for(const[s]of c.series)for(const v of hist[s]){if(v<lo)lo=v;if(v>hi)hi=v}
+  if(!n){lo=0;hi=1}
+  if(c.zero){lo=0;hi=nice(Math.max(hi,1))}else if(c.sym){const m=nice(Math.max(Math.abs(lo),Math.abs(hi),10));lo=-m;hi=m}else{const m=Math.max(1,(hi-lo)*.15);lo=Math.floor(lo-m);hi=Math.ceil(hi+m)}
+  const X=i=>pl+(n>1?i/(n-1):1)*iw,Y=v=>pt+(1-(v-lo)/(hi-lo))*ih,muted=css('--muted');
+  g.font='10px '+css('--body');g.fillStyle=muted;g.strokeStyle='rgba(255,255,255,.08)';g.lineWidth=1;g.textBaseline='middle';
+  for(const v of c.sym?[lo,0,hi]:[lo,hi]){const y=Math.round(Y(v))+.5;g.beginPath();g.moveTo(pl,y);g.lineTo(pl+iw,y);g.stroke();g.fillText(c.fmt(v).replace(/\.0(?=\D|$)/,''),pl+iw+5,y)}
+  if(n){g.textBaseline='alphabetic';g.fillText(hist.y[0]+'년',pl,h-2);const lab=hist.y[n-1]+'년',lw=g.measureText(lab).width;g.fillText(lab,pl+iw-lw,h-2)}
+  for(const[s,col]of c.series){const d=hist[s],color=css(col);if(n<1)continue;
+    g.beginPath();for(let i=0;i<n;i++)i?g.lineTo(X(i),Y(d[i])):g.moveTo(X(i),Y(d[i]));
+    if(c.fill){g.save();g.lineTo(X(n-1),Y(lo));g.lineTo(X(0),Y(lo));g.closePath();g.globalAlpha=.14;g.fillStyle=color;g.fill();g.restore();g.beginPath();for(let i=0;i<n;i++)i?g.lineTo(X(i),Y(d[i])):g.moveTo(X(i),Y(d[i]))}
+    g.strokeStyle=color;g.lineWidth=2;g.lineJoin='round';g.stroke();
+    const i=hover>=0&&hover<n?hover:n-1;g.beginPath();g.arc(X(i),Y(d[i]),4,0,7);g.fillStyle=color;g.fill();g.lineWidth=2;g.strokeStyle='#0a0e17';g.stroke()}
+  if(hover>=0&&hover<n){g.strokeStyle='rgba(255,255,255,.3)';g.lineWidth=1;const x=Math.round(X(hover))+.5;g.beginPath();g.moveTo(x,pt);g.lineTo(x,pt+ih);g.stroke()}
+  c.geom={pl,iw,n}}
+for(const c of charts){const cv=$(c.el);
+  cv.addEventListener('pointermove',e=>{const gm=c.geom;if(!gm||gm.n<2)return;const b=cv.getBoundingClientRect();hover=Math.max(0,Math.min(gm.n-1,Math.round((e.clientX-b.left-gm.pl)/gm.iw*(gm.n-1))));
+    const tip=$('tip');tip.innerHTML=`<b>${hist.y[hover]}년</b><br>`+c.series.map(([s,,nm])=>`${nm} ${c.fmt(hist[s][hover])}`).join('<br>');
+    tip.style.display='block';const tw=tip.offsetWidth;tip.style.left=Math.max(8,Math.min(innerWidth-tw-8,e.clientX-tw-14))+'px';tip.style.top=(e.clientY-20)+'px';charts.forEach(drawChart)});
+  cv.addEventListener('pointerleave',()=>{hover=-1;$('tip').style.display='none';charts.forEach(drawChart)})}
+function record(){const s=world.stats;hist.y.push(world.year);hist.v.push(s.veg*100);hist.h.push(s.herb);hist.p.push(s.pred);hist.t.push(s.temp);hist.s.push(s.seaM);
+  if(hist.y.length>HMAX)for(const k in hist)hist[k].shift()}
+function ui(){const s=world.stats,sg=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(0);
+  $('year').textContent=world.year;$('sT').textContent=s.temp.toFixed(1)+'°C';$('sS').textContent=sg(Math.round(s.seaM))+'m';$('sI').textContent=(s.iceFrac*100).toFixed(1)+'%';$('sL').textContent=(s.land*100).toFixed(1)+'%';
+  $('hV').textContent='땅의 '+(s.veg*100).toFixed(1)+'%';$('hH').textContent=s.herb.toFixed(1);$('hP').textContent=s.pred.toFixed(1);$('hT').textContent=s.temp.toFixed(1)+'°C';$('hS').textContent='처음보다 '+sg(Math.round(s.seaM))+'m';
+  charts.forEach(drawChart);
+  if($('tbl').open){let h='';const n=hist.y.length;for(let i=n-1,c=0;i>=0&&c<8;i-=25,c++)h+=`<tr><td>${hist.y[i]}</td><td>${hist.v[i].toFixed(1)}</td><td>${hist.h[i].toFixed(1)}</td><td>${hist.p[i].toFixed(1)}</td><td>${hist.t[i].toFixed(1)}</td><td>${hist.s[i].toFixed(0)}</td></tr>`;$('tb').innerHTML=h}}
+$('tbl').addEventListener('toggle',ui);
+
+// ───────── 소리 ─────────
+const Music={ctx:null,on:false,
+  start(){const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;const x=this.ctx=new C();
+    this.out=x.createGain();this.out.gain.value=0;this.lp=x.createBiquadFilter();this.lp.type='lowpass';this.lp.frequency.value=5000;
+    const comp=x.createDynamicsCompressor();this.out.connect(this.lp).connect(comp).connect(x.destination);
+    const len=x.sampleRate*3.2,ir=x.createBuffer(2,len,x.sampleRate);for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2.6)}
+    this.rev=x.createConvolver();this.rev.buffer=ir;const rg=x.createGain();rg.gain.value=.5;this.rev.connect(rg).connect(this.out);
+    this.voices=[[73.42],[110],[185,164.81],[130.81]].map(fs=>{const gn=x.createGain();gn.gain.value=0;const f=x.createBiquadFilter();f.type='lowpass';f.frequency.value=700;f.connect(gn);gn.connect(this.out);gn.connect(this.rev);
+      for(const fr of fs)for(const dt of[-5,6]){const o=x.createOscillator();o.type='triangle';o.frequency.value=fr;o.detune.value=dt;o.connect(f);o.start()}return gn});
+    const nb=x.createBuffer(1,x.sampleRate*2,x.sampleRate),nd=nb.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;this.noise=nb;
+    const ws=x.createBufferSource();ws.buffer=nb;ws.loop=true;const bp=x.createBiquadFilter();bp.type='bandpass';bp.frequency.value=420;bp.Q.value=.7;this.wind=x.createGain();this.wind.gain.value=0;
+    const lfo=x.createOscillator();lfo.frequency.value=.09;const lg=x.createGain();lg.gain.value=160;lfo.connect(lg).connect(bp.frequency);lfo.start();ws.connect(bp).connect(this.wind).connect(this.out);ws.start();
+    setInterval(()=>this.tick(),190);return true},
+  toggle(){if(!this.ctx&&!this.start())return false;this.on=!this.on;if(this.on)this.ctx.resume();this.out.gain.setTargetAtTime(this.on?.55:0,this.ctx.currentTime,.4);return this.on},
+  note(freq,dur,vol,type){const x=this.ctx,t=x.currentTime,o=x.createOscillator(),g=x.createGain();o.type=type||'sine';o.frequency.value=freq;
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.008);g.gain.exponentialRampToValueAtTime(.0005,t+dur);
+    let last=g;if(x.createStereoPanner){const p=x.createStereoPanner();p.pan.value=Math.random()*1.4-.7;g.connect(p);last=p}
+    o.connect(g);last.connect(this.out);last.connect(this.rev);o.start(t);o.stop(t+dur+.05)},
+  tick(){if(!this.on||!world)return;const s=world.stats,t=this.ctx.currentTime,set=(g,v)=>g.gain.setTargetAtTime(v,t,1.5);
+    const life=Math.min(1,s.veg*1.6),hv=Math.min(1,s.herb/8),pd=Math.min(1,s.pred/4);
+    set(this.voices[0],.16);set(this.voices[1],.11*life);set(this.voices[2],.07*hv);set(this.voices[3],.06*pd);
+    set(this.wind,.05+.22*(1-life)+.5*s.iceFrac);this.lp.frequency.setTargetAtTime(600+4400*(1-world.dust)*Math.max(.25,Math.min(1,(s.temp+10)/28)),t,.8);
+    if(speed===0)return;const P=[0,2,4,7,9,12,14,16,19,21,24];
+    if(Math.random()<.04+life*.3)this.note(293.66*Math.pow(2,P[Math.floor(Math.random()*P.length)]/12),1.1+Math.random(),.05+.04*Math.random());
+    if(Math.random()<hv*.22)this.note(146.83*Math.pow(2,P[Math.floor(Math.random()*6)]/12),.32,.07,'triangle');
+    if(Math.random()<pd*.05)this.note(Math.random()<.5?65.41:77.78,2.4,.09,'sawtooth')},
+  bell(kind){if(!this.on)return;if(kind==='ruin'){this.note(98,3,.09);this.note(103.83,3,.07)}else{this.note(587.33,2.4,.06);this.note(880,2.8,.04)}},
+  boom(){if(!this.on)return;const x=this.ctx,t=x.currentTime,s=x.createBufferSource(),f=x.createBiquadFilter(),g=x.createGain();s.buffer=this.noise;s.loop=true;f.type='lowpass';
+    f.frequency.setValueAtTime(1400,t);f.frequency.exponentialRampToValueAtTime(50,t+2.6);g.gain.setValueAtTime(.9,t);g.gain.exponentialRampToValueAtTime(.001,t+3);s.connect(f).connect(g);g.connect(this.out);g.connect(this.rev);s.start(t);s.stop(t+3.1);
+    const o=x.createOscillator(),og=x.createGain();o.frequency.setValueAtTime(95,t);o.frequency.exponentialRampToValueAtTime(28,t+1.6);og.gain.setValueAtTime(.8,t);og.gain.exponentialRampToValueAtTime(.001,t+2);o.connect(og).connect(this.out);o.start(t);o.stop(t+2.1)}};
+$('sound').addEventListener('click',e=>{const on=Music.toggle();e.currentTarget.setAttribute('aria-pressed',on);e.currentTarget.textContent=on?'소리 끄기':'소리 켜기'});
+
+// ───────── 시작 ─────────
+function load(seed){seed=(seed||'').trim()||'누리-7';world=createWorld(seed);for(const k in hist)hist[k].length=0;$('log').innerHTML='';$('seed').value=seed;$('pname').textContent=world.name;
+  $('sun').value=0;$('sunv').textContent='±0°C';impact=null;hover=-1;record();drain();upload();ui();try{localStorage.setItem('planet-seed',seed)}catch(e){}}
+const randomSeed=()=>makeName(Math.random)+'-'+Math.floor(Math.random()*900+100);
+$('go').addEventListener('click',()=>load($('seed').value));
+$('seed').addEventListener('keydown',e=>{if(e.key==='Enter')load($('seed').value)});
+$('rand').addEventListener('click',()=>load(randomSeed()));
+$('copy').addEventListener('click',async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText($('seed').value);b.textContent='복사됨'}catch(_){$('seed').select();b.textContent='직접 복사'}setTimeout(()=>b.textContent='복사',1500)});
+initGL();
+let saved=null;try{saved=localStorage.getItem('planet-seed')}catch(e){}
+load(saved||'누리-7');
+let acc=0,last=performance.now(),uiAt=0;
+function frame(now){const dt=Math.min(.1,(now-last)/1000);last=now;
+  if(speed>0){acc+=dt*speed*3;let n=0;while(acc>=1&&n<10){world.step();record();acc-=1;n++}if(n){if(acc>3)acc=0;dirty=true;drain()}}
+  if(dirty){upload();dirty=false;if(now-uiAt>120){ui();uiAt=now}}
+  if(!reduce&&!ptrs.size&&now-lastTouch>2500)yaw+=dt*.045;
+  render(now/1000);requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+addEventListener('resize',()=>charts.forEach(drawChart));
+</script>
+</body>
+</html>
